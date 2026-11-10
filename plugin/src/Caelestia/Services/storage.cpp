@@ -190,15 +190,19 @@ bool Storage::isPseudoFs(QByteArrayView fsType) {
     return fsType.startsWith(QByteArrayView("fuse."));
 }
 
-QStringList Storage::resolveToPhysicalDisks(const QString& devicePath) {
-    if (devicePath.isEmpty() || !devicePath.startsWith(u'/')) {
-        return {};
-    }
+QStringList Storage::resolveToPhysicalDisks(const QString& devicePath, const QString& mountPath) {
+    // Stat the mount point first: it always yields the backing filesystem's
+    // device id, even when Qt reports an alias such as /dev/root.
     struct stat st{};
-    if (::stat(devicePath.toLocal8Bit().constData(), &st) != 0) {
-        return {};
+    if (!mountPath.isEmpty() && ::stat(mountPath.toLocal8Bit().constData(), &st) == 0) {
+        if (!S_ISBLK(st.st_mode)) {
+            return resolveByDevt(major(st.st_dev), minor(st.st_dev));
+        }
+        return resolveByDevt(major(st.st_rdev), minor(st.st_rdev));
     }
-    if (!S_ISBLK(st.st_mode)) {
+
+    if (devicePath.isEmpty() || !devicePath.startsWith(u'/') ||
+            ::stat(devicePath.toLocal8Bit().constData(), &st) != 0 || !S_ISBLK(st.st_mode)) {
         return {};
     }
     return resolveByDevt(major(st.st_rdev), minor(st.st_rdev));
@@ -222,6 +226,7 @@ QHash<QByteArray, Storage::DeviceEntry> Storage::collectDevices() {
 
         DeviceEntry& e = byDevice[device];
         e.device = device;
+        e.mountPath = v.rootPath();
         e.fsType = v.fileSystemType();
         e.totalBytes = totalBytes;
         e.usedBytes = usedBytes;
@@ -233,10 +238,9 @@ QHash<QByteArray, Storage::DeviceEntry> Storage::collectDevices() {
 
 Storage::AccumHash Storage::foldToDisks(const QHash<QByteArray, DeviceEntry>& byDevice) {
     AccumHash byDisk;
-
     for (auto it = byDevice.constBegin(); it != byDevice.constEnd(); ++it) {
         const auto& e = it.value();
-        const auto disks = resolveToPhysicalDisks(QString::fromLocal8Bit(e.device));
+        const auto disks = resolveToPhysicalDisks(QString::fromLocal8Bit(e.device), e.mountPath);
 
         if (disks.isEmpty()) {
             // ZFS has no /dev block device to resolve, its "device" is a

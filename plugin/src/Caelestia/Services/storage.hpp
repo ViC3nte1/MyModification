@@ -59,6 +59,7 @@ private:
         quint64 usedBytes = 0;
         bool hasRoot = false;
         QByteArray device;
+        QString mountPath;
         QByteArray fsType;
     };
 
@@ -67,7 +68,7 @@ private:
 
     void applyDisks(const AccumHash& byDisk);
 
-    [[nodiscard]] static QStringList resolveToPhysicalDisks(const QString& devicePath);
+    [[nodiscard]] static QStringList resolveToPhysicalDisks(const QString& devicePath, const QString& mountPath);
     [[nodiscard]] static bool isPseudoFs(QByteArrayView fsType);
     [[nodiscard]] static bool sameOrder(const QList<DiskInfo*>& a, const QList<DiskInfo*>& b);
 
