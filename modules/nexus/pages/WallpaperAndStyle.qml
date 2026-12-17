@@ -16,6 +16,118 @@ PageBase {
 
     title: Tr.tr("Wallpaper & style")
 
+    // One entry per WallpaperTransition enum value, in enum order
+    readonly property list<MenuItem> transitionItems: [
+        MenuItem {
+            text: Tr.tr("Chromatic bloom")
+            value: WallpaperTransition.ChromaticBloom
+        },
+        MenuItem {
+            text: Tr.tr("Colour distance")
+            value: WallpaperTransition.ColourDistance
+        },
+        MenuItem {
+            text: Tr.tr("Crossfade")
+            value: WallpaperTransition.Crossfade
+        },
+        MenuItem {
+            text: Tr.tr("Crosshatch")
+            value: WallpaperTransition.Crosshatch
+        },
+        MenuItem {
+            text: Tr.tr("Crosswarp")
+            value: WallpaperTransition.Crosswarp
+        },
+        MenuItem {
+            text: Tr.tr("Directional")
+            value: WallpaperTransition.Directional
+        },
+        MenuItem {
+            text: Tr.tr("Directional wipe")
+            value: WallpaperTransition.DirectionalWipe
+        },
+        MenuItem {
+            text: Tr.tr("Fade colour")
+            value: WallpaperTransition.FadeColour
+        },
+        MenuItem {
+            text: Tr.tr("Glitch")
+            value: WallpaperTransition.Glitch
+        },
+        MenuItem {
+            text: Tr.tr("Glitch displace")
+            value: WallpaperTransition.GlitchDisplace
+        },
+        MenuItem {
+            text: Tr.tr("Heat melt")
+            value: WallpaperTransition.HeatMelt
+        },
+        MenuItem {
+            text: Tr.tr("Ink splash")
+            value: WallpaperTransition.InkSplash
+        },
+        MenuItem {
+            text: Tr.tr("Inkwell drop")
+            value: WallpaperTransition.InkwellDrop
+        },
+        MenuItem {
+            text: Tr.tr("Iris")
+            value: WallpaperTransition.Iris
+        },
+        MenuItem {
+            text: Tr.tr("Morph")
+            value: WallpaperTransition.Morph
+        },
+        MenuItem {
+            text: Tr.tr("Parametric glitch")
+            value: WallpaperTransition.ParametricGlitch
+        },
+        MenuItem {
+            text: Tr.tr("Perlin")
+            value: WallpaperTransition.Perlin
+        },
+        MenuItem {
+            text: Tr.tr("Pixelate")
+            value: WallpaperTransition.Pixelate
+        },
+        MenuItem {
+            text: Tr.tr("Pixel fade wave")
+            value: WallpaperTransition.PixelfadeWave
+        },
+        MenuItem {
+            text: Tr.tr("Plasma flow")
+            value: WallpaperTransition.PlasmaFlow
+        },
+        MenuItem {
+            text: Tr.tr("Polka dots curtain")
+            value: WallpaperTransition.PolkaDotsCurtain
+        },
+        MenuItem {
+            text: Tr.tr("Puzzle right")
+            value: WallpaperTransition.PuzzleRight
+        },
+        MenuItem {
+            text: Tr.tr("Random squares")
+            value: WallpaperTransition.RandomSquares
+        },
+        MenuItem {
+            text: Tr.tr("Smoke")
+            value: WallpaperTransition.Smoke
+        },
+        MenuItem {
+            text: Tr.tr("Soft warp fade")
+            value: WallpaperTransition.SoftWarpFade
+        },
+        MenuItem {
+            text: Tr.tr("Voronoi shatter")
+            value: WallpaperTransition.VoronoiShatter
+        },
+        MenuItem {
+            text: Tr.tr("Zoom blur pull")
+            value: WallpaperTransition.ZoomBlurPull
+        }
+    ]
+
     ColumnLayout {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
@@ -109,6 +221,16 @@ PageBase {
                 verticalPadding: Tokens.padding.medium
                 onClicked: root.nState.openSubPage(3) // Colours page
             }
+        }
+
+        SelectRow {
+            first: true
+            last: true
+            label: Tr.tr("Transition")
+            subtext: Tr.tr("Animation when the wallpaper changes")
+            menuItems: root.transitionItems
+            active: root.transitionItems.find(i => i.value === Config.background.wallpaperTransition)
+            onSelected: item => GlobalConfig.background.wallpaperTransition = item.value
         }
 
         ToggleRow {
