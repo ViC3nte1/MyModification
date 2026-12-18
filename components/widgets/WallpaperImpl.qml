@@ -33,13 +33,16 @@ Item {
 
     // Outline / contagion transition (wallfx). Maps come from scripts/wallfx.
     readonly property string fxScriptPath: Quickshell.shellPath("scripts/wallfx")
-    readonly property bool fxEligible: source !== "" && !/\.(mp4|webm|mkv|mov|m4v)$/i.test(source)
+    // Both images and videos get the animation: videos are analysed and shown
+    // through a representative frame (scripts/wallfx extracts and caches it).
+    readonly property bool fxEligible: source !== ""
     property string fxKind: ""
     property bool fxResolved: false
     property bool fxMapsReady: false
     property string fxFieldSource: ""
     property string fxLineSource: ""
     property string fxOldPath: ""
+    property string fxOldImage: ""
     property int fxGen: 0
     property bool fxShow: false
     property real fxProgress: 0
@@ -47,7 +50,8 @@ Item {
     property color fxInk: "#ffffff"
     property real fxSeed: 0
     function fxTexturesReady(): bool {
-        return fxMapsReady && fieldImg.status === Image.Ready && lineImg.status === Image.Ready && oldImg.status === Image.Ready;
+        const oldReady = root.fxOldPath === "" || (root.fxOldImage !== "" && (oldImg.status === Image.Ready || oldImg.status === Image.Error));
+        return fxMapsReady && fieldImg.status === Image.Ready && lineImg.status === Image.Ready && oldReady;
     }
 
     function lifted(c): color {
@@ -84,6 +88,13 @@ Item {
         mapProc.genAtStart = fxGen;
         mapProc.command = [root.fxScriptPath, "elige", root.source];
         mapProc.running = true;
+        frameProc.running = false;
+        frameProc.genAtStart = fxGen;
+        fxOldImage = "";
+        if (fxOldPath !== "") {
+            frameProc.command = [root.fxScriptPath, "fotograma", fxOldPath];
+            frameProc.running = true;
+        }
         fxTimeout.restart();
     }
 
@@ -192,6 +203,32 @@ Item {
     }
 
     Process {
+        id: frameProc
+
+        property int genAtStart: -1
+
+        stdout: StdioCollector {
+            id: frameOut
+        }
+
+        onExited: {
+            if (frameProc.genAtStart !== root.fxGen)
+                return;
+            const lines = String(frameOut.text ?? "").trim().split("\n").filter(l => l.trim().length > 0);
+            const p = lines.length ? lines[lines.length - 1].trim() : "";
+            if (p !== "") {
+                root.fxOldImage = p;
+                oldImg.status === Image.Ready ? root.maybeStart() : null;
+            } else {
+                // No frame, treat the old path as ready-less so the switch
+                // does not wait for the 31 s timeout.
+                root.fxOldPath = "";
+                root.maybeStart();
+            }
+        }
+    }
+
+    Process {
         id: mapProc
 
         property int genAtStart: -1
@@ -233,7 +270,7 @@ Item {
         visible: false
         asynchronous: true
         cache: false
-        source: root.fxOldPath ? "file://" + root.fxOldPath : ""
+        source: root.fxOldPath !== "" && root.fxOldImage !== "" ? "file://" + root.fxOldImage : ""
         onStatusChanged: root.maybeStart()
     }
 

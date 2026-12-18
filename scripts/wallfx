@@ -40,6 +40,7 @@ CACHE = os.path.join(HOME, ".cache", "wallfx")
 VENV = os.path.join(HOME, ".local", "share", "wallfx")
 VENV_PY = os.path.join(VENV, "venv", "bin", "python")
 WALLS = os.path.join(HOME, "Pictures", "Wallpapers")
+VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".m4v")
 
 # The contagion grid: 240x135 cells, i.e. 8 px cells on a 1920x1080 screen:
 # chunky enough to read as pixel art at a glance (6 px looked like a soft
@@ -222,6 +223,47 @@ def renew(path):
 
 # ───────────────────────────── outline ─────────────────────────────
 
+def _is_video(path):
+    return path.lower().endswith(VIDEO_EXTS)
+
+
+def _frame(video):
+    """One representative frame of VIDEO (at 25 % of its duration), cached."""
+    import subprocess
+    st = os.stat(video)
+    key = hashlib.sha1(f"{os.path.realpath(video)}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
+    d = os.path.join(CACHE, "frames")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, key + ".jpg")
+    if os.path.exists(out) and os.path.getsize(out) > 0:
+        return out
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", video],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        dur = float(p.stdout.strip() or 0)
+    except Exception:
+        dur = 0.0
+    seek = f"{dur * 0.25:.3f}" if dur > 0 else "0"
+    tmp = f"{out}.{os.getpid()}.tmp.jpg"
+    for pos in (seek, "0"):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", pos, "-i", video, "-frames:v", "1", "-q:v", "2", tmp],
+                       capture_output=True, stdin=subprocess.DEVNULL)
+        if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, out)
+            return out
+    return None
+
+
+def _source_frame(path):
+    """An image works as is; a video gives its representative frame."""
+    if not _is_video(path):
+        return path
+    frame = _frame(path)
+    if not frame:
+        raise RuntimeError(f"could not extract a frame from {path}")
+    return frame
+
+
 def _key(img):
     st = os.stat(img)
     return hashlib.sha1(f"{os.path.realpath(img)}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
@@ -250,6 +292,7 @@ def _cutout(im):
 
 def perfil(img, force=False):
     """(map, line) for IMG, or None when it has no clear character."""
+    img = _source_frame(img)
     d = os.path.join(CACHE, "perfil")
     os.makedirs(d, exist_ok=True)
     base = os.path.join(d, _key(img))
@@ -410,7 +453,7 @@ def sin_perfil():
         return set()
 
 
-def warm(folder):
+def warm(*folders):
     import fcntl
     os.makedirs(CACHE, exist_ok=True)
     # The picker launches this every time it opens, and set-wallpaper.sh after
@@ -429,15 +472,21 @@ def warm(folder):
         path, liso = os.path.join(d, f"spread-{k}.png"), os.path.join(d, f"spread-{k}-liso.png")
         if not (os.path.exists(path) and os.path.exists(liso)):
             _write_pair(path, liso, contagion_map(random.randrange(1 << 30)))
-    exts = (".jpg", ".jpeg", ".png", ".webp")
+    exts = (".jpg", ".jpeg", ".png", ".webp") + VIDEO_EXTS
+    dirs = [f for f in folders if f] or [WALLS]
 
     def listing():
         out = []
-        for name in sorted(os.listdir(folder)):
-            path = os.path.join(folder, name)
-            if name.lower().endswith(exts) and os.path.isfile(path):
-                st = os.stat(path)
-                out.append((name, st.st_size, int(st.st_mtime)))
+        for folder in dirs:
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError:
+                continue
+            for name in names:
+                path = os.path.join(folder, name)
+                if name.lower().endswith(exts) and os.path.isfile(path):
+                    st = os.stat(path)
+                    out.append((path, st.st_size, int(st.st_mtime)))
         return out
 
     # Files can arrive -or still be growing, mid-download- while a pass runs:
@@ -448,9 +497,10 @@ def warm(folder):
         now = listing()
         if now == seen:
             break
-        for name, _, _ in now:
+        for path, _, _ in now:
+            name = os.path.basename(path)
             try:
-                r = perfil(os.path.join(folder, name))
+                r = perfil(path)
                 print(("perfil  " if r else "contagio") + "  " + name, flush=True)
             except Exception as e:                       # one bad file must not stop the rest
                 print(f"error     {name}: {e}", file=sys.stderr, flush=True)
@@ -465,6 +515,12 @@ def main(argv):
     if cmd == "spread":
         print(*contagio(None))
         return 0
+    if cmd == "fotograma":
+        # The image a wallpaper is analysed as: images as they are, videos as
+        # their representative frame (cached).
+        p = rest[0]
+        print(_source_frame(p) if _is_video(p) else p)
+        return 0
     if cmd != "instalar":
         _reexec_in_venv()
     if cmd == "perfil":
@@ -474,7 +530,7 @@ def main(argv):
         print(*r)
         return 0
     if cmd == "warm":
-        warm(rest[0] if rest else WALLS)
+        warm(*rest)
         return 0
     if cmd == "elige":
         # Which transition NEW gets. A wallpaper nobody has prepared yet (just
@@ -485,6 +541,7 @@ def main(argv):
         if os.path.basename(img) in sin_perfil():
             print("contagio", *contagio(img))
             return 0
+        img = _source_frame(img)
         base = os.path.join(CACHE, "perfil", _key(img))
         try:
             meta = json.load(open(base + ".json"))

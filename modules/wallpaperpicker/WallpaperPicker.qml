@@ -1,10 +1,10 @@
-// Wallpaper picker overlay: ilyamiro-style coverflow of cached thumbnails.
-// Adapted from pocket-dots by diegoMalagrida (GPL-3.0):
+// Wallpaper picker overlay: two coverflow rows shown together, images on top
+// and videos below. Adapted from pocket-dots by diegoMalagrida (GPL-3.0):
 // home/.config/quickshell/WallpaperPicker.qml
 //
-// Navigation follows the existing Super+Shift+Q/E keybinds (via IPC target
-// "wallpicker"): Q/E opens the picker and shifts the selection left/right.
-// Enter or a click on the centre card applies it. Esc closes.
+// Super+Shift+W opens and closes the overlay. Left/Right shift the selection
+// in the active row; Up/Down switch rows (the active row grows and brightens).
+// Enter or a click on the centre card of the active row applies it. Esc closes.
 
 pragma ComponentBehavior: Bound
 
@@ -25,24 +25,55 @@ Scope {
 
     property bool open: false
     readonly property string thumbsDir: `${Paths.cache}/wallpaper-thumbs`
+    readonly property string videoDir: `${Paths.pictures}/VideoWallpaper`
+    readonly property string videoThumbsDir: `${Paths.cache}/video-thumbs`
+    readonly property string videoScript: `${Paths.home}/.config/hypr/scripts/videowallpaper.sh`
+
     readonly property list<var> entries: {
         const wallDir = Paths.wallsdir;
         return (Wallpapers.list || [])
             .filter(w => w && w.parentDir === wallDir && /\.(jpg|jpeg|png|webp)$/i.test(w.name))
             .sort((a, b) => a.name.localeCompare(b.name));
     }
-    readonly property int currentIndex: {
-        for (let i = 0; i < entries.length; i++)
-            if (entries[i].path === Wallpapers.current)
+    property var videoEntries: []
+    property int thumbVersion: 0
+    property int imgIndex: 0
+    property int vidIndex: 0
+    property int activeRow: 0 // 0 = images (top), 1 = videos (bottom)
+
+    function findIndex(list, path: string): int {
+        for (let i = 0; i < list.length; i++)
+            if (list[i].path === path)
                 return i;
         return -1;
     }
 
+    function clampIndices(): void {
+        if (root.imgIndex >= root.entries.length)
+            root.imgIndex = 0;
+        if (root.imgIndex < 0)
+            root.imgIndex = 0;
+        if (root.vidIndex >= root.videoEntries.length)
+            root.vidIndex = 0;
+        if (root.vidIndex < 0)
+            root.vidIndex = 0;
+    }
+
     function openPicker(): void {
         refreshThumbs();
+        refreshVideos();
         warmTransitions();
-        const idx = root.currentIndex;
-        carousel.currentIndex = idx >= 0 ? idx : 0;
+        const cur = Wallpapers.current ?? "";
+        root.activeRow = /\.(mp4|webm|mkv|mov|m4v)$/i.test(cur) ? 1 : 0;
+        const ii = root.findIndex(root.entries, cur);
+        if (ii >= 0)
+            root.imgIndex = ii;
+        const vi = root.findIndex(root.videoEntries, cur);
+        if (vi >= 0)
+            root.vidIndex = vi;
+        root.clampIndices();
+        imgRow.currentIndex = root.imgIndex;
+        vidRow.currentIndex = root.vidIndex;
         root.open = true;
         stage.forceActiveFocus();
     }
@@ -51,81 +82,68 @@ Scope {
         root.open = false;
     }
 
-    function step(delta: int): void {
-        if (!root.open)
-            root.openPicker();
-        if (root.entries.length === 0)
-            return;
-        const n = root.entries.length;
-        carousel.currentIndex = ((carousel.currentIndex + delta) % n + n) % n;
+    function setRow(row: int): void {
+        root.activeRow = row;
         stage.forceActiveFocus();
     }
 
-    function applyIndex(index: int): void {
-        if (index < 0 || index >= root.entries.length)
+    function step(delta: int): void {
+        if (!root.open)
+            root.openPicker();
+        if (root.activeRow === 0) {
+            const n = root.entries.length;
+            if (n === 0)
+                return;
+            root.imgIndex = ((root.imgIndex + delta) % n + n) % n;
+            imgRow.currentIndex = root.imgIndex;
+        } else {
+            const n = root.videoEntries.length;
+            if (n === 0)
+                return;
+            root.vidIndex = ((root.vidIndex + delta) % n + n) % n;
+            vidRow.currentIndex = root.vidIndex;
+        }
+        stage.forceActiveFocus();
+    }
+
+    function selectInRow(row: int, index: int): void {
+        root.activeRow = row;
+        if (row === 0) {
+            root.imgIndex = index;
+            imgRow.currentIndex = index;
+        } else {
+            root.vidIndex = index;
+            vidRow.currentIndex = index;
+        }
+        stage.forceActiveFocus();
+    }
+
+    function applyIndex(row: int, index: int): void {
+        const list = row === 0 ? root.entries : root.videoEntries;
+        if (index < 0 || index >= list.length)
             return;
-        const path = root.entries[index].path;
+        const path = list[index].path;
         root.open = false;
-        Wallpapers.setWallpaper(path);
-    }
-
-    function thumbSource(index: int): string {
-        if (index < 0 || index >= root.entries.length)
-            return "";
-        const e = root.entries[index];
-        return `file://${root.thumbsDir}/${e.name}.jpg`;
-    }
-
-    function originalSource(index: int): string {
-        if (index < 0 || index >= root.entries.length)
-            return "";
-        return `file://${root.entries[index].path}`;
-    }
-
-    Process {
-        id: thumbsProc
-
-        command: ["bash", Quickshell.shellPath("scripts/wall-thumbs.sh"), Paths.wallsdir, root.thumbsDir]
-    }
-
-    property bool warmPending: false
-
-    Process {
-        id: warmProc
-
-        command: [Quickshell.shellPath("scripts/wallfx"), "warm", Paths.wallsdir]
-
-        onExited: {
-            if (root.warmPending) {
-                root.warmPending = false;
-                warmProc.running = true;
-            }
+        if (row === 0) {
+            Wallpapers.setWallpaper(path);
+        } else {
+            Quickshell.execDetached([root.videoScript, "set", path]);
         }
-    }
-
-    // New wallpapers are prepared in the background as soon as they land in
-    // the folder, so nothing has to be done by hand.
-    FileView {
-        path: Paths.wallsdir
-        watchChanges: true
-        printErrors: false
-        onFileChanged: {
-            reload();
-            warmDebounce.restart();
-        }
-    }
-
-    Timer {
-        id: warmDebounce
-
-        interval: 1500
-        onTriggered: root.warmTransitions()
     }
 
     function refreshThumbs(): void {
-        thumbsProc.running = false;
-        thumbsProc.running = true;
+        imgThumbsProc.running = false;
+        imgThumbsProc.running = true;
+        vidThumbsProc.running = false;
+        vidThumbsProc.running = true;
     }
+
+    function refreshVideos(): void {
+        vidListProc.running = false;
+        vidListProc.running = true;
+    }
+
+    property bool warmPending: false
 
     function warmTransitions(): void {
         if (warmProc.running) {
@@ -135,8 +153,108 @@ Scope {
         warmProc.running = true;
     }
 
+    Process {
+        id: imgThumbsProc
+
+        command: ["bash", Quickshell.shellPath("scripts/wall-thumbs.sh"), Paths.wallsdir, root.thumbsDir]
+
+        onExited: root.thumbVersion++
+    }
+
+    Process {
+        id: vidThumbsProc
+
+        command: ["bash", Quickshell.shellPath("scripts/wall-thumbs.sh"), root.videoDir, root.videoThumbsDir]
+
+        onExited: root.thumbVersion++
+    }
+
+    Process {
+        id: vidListProc
+
+        command: ["bash", "-c", "find \"$1\" -maxdepth 1 -type f \\( -iname '*.mp4' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.mov' -o -iname '*.m4v' \\) -printf '%f\\n' | sort", "bash", root.videoDir]
+
+        stdout: StdioCollector {
+            id: vidListOut
+        }
+
+        onExited: {
+            const names = String(vidListOut.text ?? "").split("\n").map(s => s.trim()).filter(s => s.length > 0);
+            root.videoEntries = names.map(n => ({
+                name: n,
+                path: `${root.videoDir}/${n}`
+            }));
+            const vi = root.findIndex(root.videoEntries, Wallpapers.current ?? "");
+            if (vi >= 0) {
+                root.vidIndex = vi;
+                vidRow.currentIndex = vi;
+            } else {
+                root.clampIndices();
+                vidRow.currentIndex = root.vidIndex;
+            }
+        }
+    }
+
+    Process {
+        id: warmProc
+
+        command: [Quickshell.shellPath("scripts/wallfx"), "warm", Paths.wallsdir, root.videoDir]
+
+        onExited: {
+            if (root.warmPending) {
+                root.warmPending = false;
+                warmProc.running = true;
+            }
+        }
+    }
+
+    // New wallpapers and videos are prepared as soon as they land in their
+    // folder, so nothing has to be done by hand.
+    FileView {
+        path: Paths.wallsdir
+        watchChanges: true
+        printErrors: false
+
+        onFileChanged: {
+            reload();
+            warmDebounce.restart();
+        }
+    }
+
+    FileView {
+        path: root.videoDir
+        watchChanges: true
+        printErrors: false
+
+        onFileChanged: {
+            reload();
+            warmDebounce.restart();
+            vidRefreshDebounce.restart();
+        }
+    }
+
+    Timer {
+        id: warmDebounce
+
+        interval: 1500
+
+        onTriggered: {
+            root.warmTransitions();
+            root.refreshThumbs();
+        }
+    }
+
+    Timer {
+        id: vidRefreshDebounce
+
+        interval: 800
+
+        onTriggered: root.refreshVideos()
+    }
+
     Component.onCompleted: {
         refreshThumbs();
+        refreshVideos();
         warmTransitions();
     }
 
@@ -189,6 +307,10 @@ Scope {
             focus: true
             opacity: root.open ? 1 : 0
 
+            readonly property real activeH: height * 0.44
+            readonly property real inactiveH: height * 0.285
+            readonly property real rowGap: height * 0.015
+
             Behavior on opacity {
                 NumberAnimation {
                     duration: root.open ? 180 : 110
@@ -199,8 +321,10 @@ Scope {
             Keys.onEscapePressed: root.closePicker()
             Keys.onLeftPressed: root.step(-1)
             Keys.onRightPressed: root.step(1)
-            Keys.onReturnPressed: root.applyIndex(carousel.currentIndex)
-            Keys.onEnterPressed: root.applyIndex(carousel.currentIndex)
+            Keys.onUpPressed: root.setRow(0)
+            Keys.onDownPressed: root.setRow(1)
+            Keys.onReturnPressed: root.activeRow === 0 ? root.applyIndex(0, root.imgIndex) : root.applyIndex(1, root.vidIndex)
+            Keys.onEnterPressed: root.activeRow === 0 ? root.applyIndex(0, root.imgIndex) : root.applyIndex(1, root.vidIndex)
 
             WheelHandler {
                 onWheel: e => {
@@ -217,123 +341,106 @@ Scope {
                 onClicked: root.closePicker()
             }
 
-            ListView {
-                id: carousel
+            Item {
+                id: rowsBox
 
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: 12
-                height: 560
-                orientation: ListView.Horizontal
-                model: root.entries
-                clip: false
-                cacheBuffer: 2500
-                spacing: 0
-                highlightRangeMode: ListView.StrictlyEnforceRange
-                preferredHighlightBegin: (width - slotW) / 2
-                preferredHighlightEnd: (width + slotW) / 2
-                highlightMoveDuration: 420
-                highlightMoveVelocity: 3000
-                snapMode: ListView.SnapToItem
-                boundsBehavior: Flickable.StopAtBounds
-                maximumFlickVelocity: 6000
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                height: imgWrap.height + stage.rowGap + vidWrap.height
+                y: (stage.height - height) / 2 - stage.height * 0.025
 
-                readonly property real iw: 720
-                readonly property real ih: 406
-                readonly property real skew: -0.35
-                readonly property real bw: 3
-                readonly property real slotW: 360
-                readonly property real sideBase: 0.56
-                readonly property real imgW: iw + ih * Math.abs(skew) + 12
+                Item {
+                    id: imgWrap
 
-                delegate: Item {
-                    id: slot
-                    required property var modelData
-                    required property int index
+                    width: parent.width
+                    height: root.activeRow === 0 ? stage.activeH : stage.inactiveH
+                    z: root.activeRow === 0 ? 2 : 1
 
-                    width: carousel.slotW
-                    height: carousel.height
-
-                    readonly property real d: (x + width / 2 - (carousel.contentX + carousel.width / 2)) / carousel.slotW
-                    readonly property real ad: Math.abs(d)
-                    readonly property real sc: ad <= 1 ? carousel.sideBase + (1 - carousel.sideBase) * Math.pow(1 - ad, 1.35) : carousel.sideBase * Math.pow(0.86, ad - 1)
-
-                    z: Math.round(100 - ad * 10)
-                    opacity: Math.max(0, Math.min(1, 1.15 - 0.34 * ad))
-
-                    Item {
-                        id: card
-
-                        anchors.centerIn: parent
-                        width: carousel.iw
-                        height: carousel.ih
-                        scale: slot.sc
-                        transformOrigin: Item.Center
-                        transform: Matrix4x4 {
-                            matrix: Qt.matrix4x4(1, carousel.skew, 0, -carousel.skew * carousel.ih / 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+                    Behavior on height {
+                        NumberAnimation {
+                            duration: 280
+                            easing.type: Easing.OutCubic
                         }
+                    }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            color: Colours.palette.m3surfaceContainer
-                            border.width: 1
-                            border.color: Colours.palette.m3outlineVariant
-                        }
+                    PickerRow {
+                        id: imgRow
 
-                        Item {
-                            anchors.fill: parent
-                            anchors.margins: carousel.bw
-                            clip: true
+                        anchors.fill: parent
+                        entries: root.entries
+                        thumbsDir: root.thumbsDir
+                        kind: "image"
+                        active: root.activeRow === 0
+                        currentIndex: root.imgIndex
+                        thumbVersion: root.thumbVersion
+                        emptyText: Tr.tr("No wallpapers in %1").arg(Paths.shortenHome(Paths.wallsdir))
+                        opacity: root.activeRow === 0 ? 1 : 0.5
 
-                            Image {
-                                id: thumb
-
-                                anchors.centerIn: parent
-                                width: carousel.imgW
-                                height: carousel.ih
-                                fillMode: Image.PreserveAspectCrop
-                                source: root.thumbSource(slot.index)
-                                asynchronous: true
-                                cache: true
-                                mipmap: true
-                                sourceSize: Qt.size(carousel.imgW, carousel.ih)
-
-                                onStatusChanged: {
-                                    if (status === Image.Error)
-                                        source = root.originalSource(slot.index);
-                                }
-
-                                transform: Matrix4x4 {
-                                    matrix: Qt.matrix4x4(1, -carousel.skew, 0, carousel.skew * carousel.ih / 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
-                                }
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 220
                             }
                         }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (slot.ad < 0.5)
-                                    root.applyIndex(slot.index);
-                                else
-                                    carousel.currentIndex = slot.index;
+                        onApplied: index => root.applyIndex(0, index)
+                        onActivated: index => root.selectInRow(0, index)
+                        onPickRequested: index => root.selectInRow(0, index)
+                    }
+                }
+
+                Item {
+                    id: vidWrap
+
+                    width: parent.width
+                    y: imgWrap.height + stage.rowGap
+                    height: root.activeRow === 1 ? stage.activeH : stage.inactiveH
+                    z: root.activeRow === 1 ? 2 : 1
+
+                    Behavior on height {
+                        NumberAnimation {
+                            duration: 280
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
+                    PickerRow {
+                        id: vidRow
+
+                        anchors.fill: parent
+                        entries: root.videoEntries
+                        thumbsDir: root.videoThumbsDir
+                        kind: "video"
+                        active: root.activeRow === 1
+                        currentIndex: root.vidIndex
+                        thumbVersion: root.thumbVersion
+                        emptyText: Tr.tr("No videos in %1").arg(Paths.shortenHome(root.videoDir))
+                        opacity: root.activeRow === 1 ? 1 : 0.5
+
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 220
                             }
                         }
+
+                        onApplied: index => root.applyIndex(1, index)
+                        onActivated: index => root.selectInRow(1, index)
+                        onPickRequested: index => root.selectInRow(1, index)
                     }
                 }
             }
 
-            // Current wallpaper name, readable over any background.
+            // Active selection name, readable over any background.
             StyledText {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Tokens.padding.extraLargeIncreased
                 text: {
-                    const idx = carousel.currentIndex;
-                    if (idx < 0 || idx >= root.entries.length)
-                        return "";
-                    return root.entries[idx].name;
+                    if (root.activeRow === 0) {
+                        const e = root.entries[root.imgIndex];
+                        return e ? e.name : "";
+                    }
+                    const v = root.videoEntries[root.vidIndex];
+                    return v ? v.name : "";
                 }
                 color: Colours.palette.m3onSurface
                 font: Tokens.font.title.large
@@ -351,7 +458,7 @@ Scope {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Tokens.padding.largeIncreased
-                text: Tr.tr("Super+Shift+Q/E: shift · Enter: apply · Esc: close")
+                text: Tr.tr("←/→: select · ↑/↓: switch row · Enter: apply · Esc: close")
                 color: Colours.palette.m3onSurfaceVariant
                 font: Tokens.font.body.small
                 layer.enabled: true
@@ -362,14 +469,6 @@ Scope {
                     blurMax: 16
                     shadowVerticalOffset: 0
                 }
-            }
-
-            StyledText {
-                anchors.centerIn: parent
-                visible: root.entries.length === 0
-                text: Tr.tr("No wallpapers in %1").arg(Paths.shortenHome(Paths.wallsdir))
-                color: Colours.palette.m3onSurface
-                font: Tokens.font.title.small
             }
         }
     }

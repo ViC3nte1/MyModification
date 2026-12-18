@@ -34,15 +34,37 @@ while IFS= read -r -d '' img; do
     # Write to a temporary file and rename: the picker watches this folder and, if
     # magick dumped straight onto "$out", Qt can read the file half-written and the
     # card ends up broken with "Unsupported image format". The rename IS atomic.
-    ( magick "$img" -auto-orient -thumbnail "$GEOM" -strip -quality 85 "$out.tmp" 2>/dev/null \
-        && mv -f -- "$out.tmp" "$out" || rm -f -- "$out.tmp" ) &
+    case "${img,,}" in
+        *.mp4|*.webm|*.mkv|*.mov|*.m4v)
+            # A video has no still to shrink: grab one frame (at 25 % of the
+            # duration, like the colour helper does), then shrink that.
+            ( dur="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$img" 2>/dev/null)"
+              seek="$(awk -v d="${dur:-0}" 'BEGIN { printf "%.3f", d * 0.25 }')"
+              raw="$out.frame.tmp.jpg"
+              for pos in "$seek" "0"; do
+                  ffmpeg -v error -y -ss "$pos" -i "$img" -frames:v 1 -q:v 2 "$raw" 2>/dev/null
+                  [ -s "$raw" ] && break
+              done
+              if [ -s "$raw" ] && magick "$raw" -thumbnail "$GEOM" -strip -quality 85 "$out.tmp" 2>/dev/null; then
+                  mv -f -- "$out.tmp" "$out"
+              else
+                  rm -f -- "$out.tmp"
+              fi
+              rm -f -- "$raw" ) &
+            ;;
+        *)
+            ( magick "$img" -auto-orient -thumbnail "$GEOM" -strip -quality 85 "$out.tmp" 2>/dev/null \
+                && mv -f -- "$out.tmp" "$out" || rm -f -- "$out.tmp" ) &
+            ;;
+    esac
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
 done < <(find "$SRC" -maxdepth 1 -type f \
-    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) -print0)
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \
+       -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.mov' -o -iname '*.m4v' \) -print0)
 wait
 
 # 2) Leftovers from an interrupted run.
-find "$DST" -maxdepth 1 -type f -name '*.jpg.tmp' -delete 2>/dev/null
+find "$DST" -maxdepth 1 -type f \( -name '*.jpg.tmp' -o -name '*.jpg.frame.tmp.jpg' \) -delete 2>/dev/null
 
 # 3) Throw out the orphans: wallpaper deleted or renamed -> out of the picker.
 while IFS= read -r -d '' thumb; do
